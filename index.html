@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>自由立体・展開図メーカー</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { primary: '#0ea5e9', primaryDark: '#0284c7', accent: '#f43f5e', surface: '#f8fafc' }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Google Fonts & Material Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        body { font-family: 'M PLUS Rounded 1c', sans-serif; }
+        #scene-container canvas { outline: none; border-radius: 1rem; cursor: pointer; }
+        .bg-grid {
+            /* 方眼の線を少し濃く変更 (#f1f5f9 -> #cbd5e1) */
+            background-image: linear-gradient(to right, #cbd5e1 1px, transparent 1px), linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px; background-color: #f8fafc;
+        }
+        /* スクロールバー装飾 */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        @media print {
+            body { background: white !important; }
+            header, aside, #ui-overlay, #btn-back { display: none !important; }
+            main { flex-direction: column !important; }
+            #preview-container { height: 100vh !important; width: 100vw !important; }
+        }
+        
+        /* 画面遷移アニメーション用 */
+        .fade-enter { opacity: 0; transform: translateY(10px); }
+        .fade-enter-active { opacity: 1; transform: translateY(0); transition: opacity 400ms, transform 400ms; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden bg-surface text-slate-800">
+
+    <!-- ========================================== -->
+    <!-- 画面1: 設定画面 (初期表示)                 -->
+    <!-- ========================================== -->
+    <div id="screen-setup" class="absolute inset-0 z-50 bg-slate-50/80 backdrop-blur-md overflow-y-auto transition-opacity duration-500">
+        <!-- 上下中央揃えしつつ、はみ出た場合はスクロールできるようにラッパーを追加 -->
+        <div class="min-h-full flex items-center justify-center p-4 sm:p-6 md:p-8">
+            <!-- max-w-3xl から max-w-5xl に広げ、横幅を柔軟に使えるように -->
+            <div class="bg-white p-8 sm:p-12 rounded-[2rem] shadow-2xl shadow-slate-200/50 w-full max-w-5xl border border-slate-100">
+                
+                <!-- ここを修正: flex flex-col items-center を追加して確実に中央揃えにする -->
+                <div class="flex flex-col items-center text-center mb-10">
+                    <div class="w-20 h-20 bg-primary/10 rounded-2xl flex items-center justify-center mb-6 rotate-3">
+                        <span class="material-icons text-primary text-4xl -rotate-3">architecture</span>
+                    </div>
+                    <h1 class="text-3xl font-extrabold text-slate-800 mb-3 tracking-tight">自由立体メーカー</h1>
+                    <p class="text-slate-500 text-sm font-medium">底面の辺の長さと高さを指定して、自分だけの立体を作ろう！</p>
+                </div>
+
+                <div class="space-y-6">
+                    <!-- グリッドレイアウトで画面が広い時は2列に並べる -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <!-- ステップ1: 何角柱？ -->
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+                            <h2 class="text-lg font-extrabold text-slate-700 mb-4 flex items-center tracking-tight">
+                                <span class="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center text-sm mr-3 font-bold">1</span>
+                                どんな形にする？
+                            </h2>
+                            <select id="select-polygon" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3.5 text-base font-bold text-slate-700 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all cursor-pointer appearance-none">
+                                <option value="circle">円柱</option>
+                                <option value="3">三角柱</option>
+                                <option value="4">四角柱</option>
+                                <option value="5" selected>五角柱</option>
+                                <option value="6">六角柱</option>
+                                <option value="7">七角柱</option>
+                                <option value="8">八角柱</option>
+                            </select>
+                        </div>
+
+                        <!-- ステップ2(元ステップ3): 高さ -->
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+                            <h2 class="text-lg font-extrabold text-slate-700 mb-4 flex items-center tracking-tight">
+                                <span class="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center text-sm mr-3 font-bold">2</span>
+                                立体の「高さ」を決める
+                            </h2>
+                            <!-- w-full を w-[calc(100%-2.75rem)] に変更して、左の余白(ml-11)分を引いてはみ出さないように修正 -->
+                            <div class="flex items-center w-[calc(100%-2.75rem)] relative ml-11">
+                                <input type="number" id="input-height" value="6" min="1" max="20" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3.5 text-lg font-extrabold text-slate-700 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all pr-12">
+                                <span class="absolute right-5 text-slate-400 font-bold">cm</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ステップ3(元ステップ2): 辺の長さ (横幅をフルに使う) -->
+                    <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+                        <h2 class="text-lg font-extrabold text-slate-700 mb-2 flex items-center tracking-tight">
+                            <span class="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center text-sm mr-3 font-bold">3</span>
+                            底面の「それぞれの辺の長さ」を決める
+                        </h2>
+                        <p class="text-xs text-slate-500 mb-5 ml-11 font-medium">図形として成り立たない長さ（1つの辺だけ極端に長いなど）は作れません。</p>
+                        
+                        <div id="edge-inputs-container" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 ml-11">
+                            <!-- JSで動的に入力欄を生成 -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- エラー表示エリア -->
+                <div id="setup-error" class="hidden mt-6 p-4 bg-rose-50/50 border border-rose-200 text-rose-600 rounded-xl text-sm font-bold flex items-center">
+                    <span class="material-icons mr-2 text-rose-500">error_outline</span>
+                    <span>エラーメッセージ</span>
+                </div>
+
+                <!-- 作成ボタン -->
+                <div class="mt-10 text-center">
+                    <button id="btn-create" class="bg-primary hover:bg-primaryDark text-white font-extrabold text-lg py-4 px-12 rounded-full shadow-[0_8px_16px_rgba(14,165,233,0.3)] transform transition hover:-translate-y-1 hover:shadow-[0_12px_20px_rgba(14,165,233,0.4)] active:translate-y-0 active:shadow-md flex items-center justify-center mx-auto">
+                        <span class="material-icons mr-2 text-white/90">play_arrow</span>この立体を作成する
+                    </button>
+                </div>
+                
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ========================================== -->
+    <!-- 画面2: ワークスペース (作業画面)           -->
+    <!-- ========================================== -->
+    <div id="screen-workspace" class="hidden h-full flex flex-col fade-enter fade-enter-active">
+        
+        <!-- ヘッダー -->
+        <header class="bg-white text-slate-800 border-b border-slate-200 z-20 px-6 py-3 flex items-center shrink-0 shadow-sm">
+            <button id="btn-back" class="hover:bg-slate-100 p-2 rounded-full mr-3 transition flex items-center justify-center text-slate-500 hover:text-slate-800">
+                <span class="material-icons">arrow_back</span>
+            </button>
+            <h1 class="text-xl font-extrabold tracking-wide text-slate-700">展開図メーカー</h1>
+            <div class="ml-auto text-sm bg-slate-100 text-slate-600 px-4 py-1.5 rounded-full flex items-center shadow-sm font-medium">
+                <span class="material-icons text-sm mr-1.5 text-primary">content_cut</span>
+                3Dモデルの辺をクリックしてハサミを入れる
+            </div>
+        </header>
+
+        <!-- メインレイアウト -->
+        <main class="flex-1 flex overflow-hidden bg-slate-50">
+            
+            <!-- 左側：3Dビュー パネル (w-[420px] を w-[40%] に変更) -->
+            <aside class="w-[40%] shrink-0 bg-white shadow-[4px_0_24px_rgba(0,0,0,0.02)] z-10 flex flex-col h-full border-r border-slate-200/60 relative">
+                
+                <!-- 情報表示エリア -->
+                <div class="px-6 py-5 border-b border-slate-100 shrink-0 flex justify-between items-center">
+                    <div>
+                        <div class="text-[11px] text-slate-400 font-bold tracking-wider mb-1">現在の立体</div>
+                        <div id="info-poly-name" class="text-2xl font-extrabold text-slate-800 tracking-tight">五角柱</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[11px] text-slate-400 font-bold tracking-wider mb-1">高さ</div>
+                        <div id="info-height" class="text-xl font-extrabold text-primary tracking-tight">6 cm</div>
+                    </div>
+                </div>
+
+                <!-- ステータスパネル -->
+                <div id="status-panel" class="px-6 py-5 shrink-0 bg-white border-b border-slate-100">
+                    <div class="flex justify-between items-end mb-3">
+                        <span class="text-sm font-bold text-slate-700">ハサミを入れた数</span>
+                        <span class="text-xs font-medium text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">必要な数: <span id="target-cuts" class="font-bold text-slate-600">0</span> 箇所</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-2.5 mb-4 overflow-hidden">
+                        <div id="cut-progress" class="bg-primary h-2.5 rounded-full transition-all duration-500 ease-out" style="width: 0%"></div>
+                    </div>
+                    <div id="status-message" class="text-center font-bold text-[15px] py-3 rounded-xl bg-slate-50 text-slate-500 transition-colors border border-slate-100 shadow-sm">
+                        辺をクリックしてハサミを入れてね
+                    </div>
+                </div>
+
+                <!-- 3Dビューア -->
+                <div class="flex-1 relative bg-gradient-to-b from-slate-50 to-slate-100/50 m-6 mt-5 rounded-2xl overflow-hidden shadow-inner border border-slate-200/60" id="scene-container">
+                    <div class="absolute top-3 left-3 bg-white/80 backdrop-blur-sm px-2.5 py-1.5 rounded-md text-slate-500 text-xs font-bold pointer-events-none flex items-center shadow-sm border border-slate-200/50">
+                        <span class="material-icons text-sm mr-1.5 text-slate-400">3d_rotation</span>ドラッグで回転
+                    </div>
+                </div>
+                
+            </aside>
+
+            <!-- 右側：展開図キャンバス -->
+            <section class="flex-1 relative bg-grid flex flex-col items-center justify-center overflow-hidden" id="preview-container">
+                <canvas id="canvas2d" class="absolute inset-0 w-full h-full opacity-0 transition-opacity duration-700"></canvas>
+                
+                <div id="placeholder" class="text-center transition-opacity duration-500 z-10 flex flex-col items-center opacity-100 bg-white/60 backdrop-blur-sm p-10 rounded-3xl shadow-sm border border-slate-100">
+                    <div class="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6 shadow-inner">
+                        <span class="material-icons text-[48px] text-slate-300 block">content_cut</span>
+                    </div>
+                    <h2 class="text-2xl font-extrabold text-slate-700 mb-3 tracking-tight">まだ展開できません</h2>
+                    <p class="text-slate-500 text-sm leading-relaxed font-medium">左の3Dモデルの辺をクリックして、<br>すべての面が平らに開けるように<br>正しくハサミを入れてください。</p>
+                </div>
+
+                <div id="ui-overlay" class="absolute inset-0 pointer-events-none opacity-0 transition-opacity duration-500">
+                    <div class="absolute top-5 left-5 bg-white/90 backdrop-blur px-4 py-2 rounded-md shadow-sm text-sm font-bold text-slate-600 border border-slate-200 flex items-center">
+                        <span class="material-icons text-base mr-2 text-green-500">check_circle</span>展開図が完成しました！
+                    </div>
+                    <div class="absolute bottom-8 left-1/2 transform -translate-x-1/2 bg-white rounded-full shadow-lg px-4 py-2 flex items-center gap-2 z-10 border border-slate-200 pointer-events-auto">
+                        <button id="btn-zoom-out" class="w-10 h-10 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"><span class="material-icons">remove</span></button>
+                        <span id="zoom-level" class="w-16 text-center font-bold text-slate-700">100%</span>
+                        <button id="btn-zoom-in" class="w-10 h-10 rounded-full hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"><span class="material-icons">add</span></button>
+                        <div class="w-px h-6 bg-slate-300 mx-1"></div>
+                        <button id="btn-print" class="px-4 py-2 text-sm font-bold bg-primary text-white rounded-full hover:bg-primaryDark flex items-center transition">
+                            <span class="material-icons text-sm mr-1">print</span>印刷
+                        </button>
+                    </div>
+                </div>
+            </section>
+            
+        </main>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+
+            // ==========================================
+            // UI制御 (設定画面)
+            // ==========================================
+            const selectPolygon = document.getElementById('select-polygon');
+            const edgeInputsContainer = document.getElementById('edge-inputs-container');
+            const btnCreate = document.getElementById('btn-create');
+            const setupError = document.getElementById('setup-error');
+            const screenSetup = document.getElementById('screen-setup');
+            const screenWorkspace = document.getElementById('screen-workspace');
+            const btnBack = document.getElementById('btn-back');
+
+            let currentShape = 'polygon';
+            let circleData = { d: 10, h: 6 };
+
+            // 辺の入力欄を動的生成する関数
+            function generateEdgeInputs() {
+                const val = selectPolygon.value;
+                edgeInputsContainer.innerHTML = '';
+                
+                const h2 = edgeInputsContainer.previousElementSibling.previousElementSibling;
+                const p = edgeInputsContainer.previousElementSibling;
+
+                if (val === 'circle') {
+                    h2.innerHTML = `<span class="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center text-sm mr-3 font-bold">3</span>底面の「直径」を決める`;
+                    p.textContent = "円柱の底面の大きさを指定します。";
+                    
+                    edgeInputsContainer.innerHTML = `
+                        <div class="col-span-full">
+                            <label class="block text-xs font-bold text-slate-400 mb-1.5 ml-1">直径</label>
+                            <div class="relative w-48">
+                                <input type="number" id="input-diameter" value="10" min="2" max="20" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base font-extrabold text-slate-700 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all pr-10">
+                                <span class="absolute right-4 top-3.5 text-sm text-slate-400 font-bold">cm</span>
+                            </div>
+                        </div>
+                    `;
+                    return;
+                }
+
+                h2.innerHTML = `<span class="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center text-sm mr-3 font-bold">3</span>底面の「それぞれの辺の長さ」を決める`;
+                p.textContent = "図形として成り立たない長さ（1つの辺だけ極端に長いなど）は作れません。";
+
+                const n = parseInt(val);
+                
+                // --- 多角形用の入力欄を生成 ---
+                for (let i = 0; i < n; i++) {
+                    const div = document.createElement('div');
+                    div.innerHTML = `
+                        <label class="block text-xs font-bold text-slate-400 mb-1.5 ml-1">辺 ${i + 1}</label>
+                        <div class="relative">
+                            <input type="number" id="edge-val-${i}" value="5" min="1" max="20" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base font-extrabold text-slate-700 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all pr-10">
+                            <span class="absolute right-4 top-3.5 text-sm text-slate-400 font-bold">cm</span>
+                        </div>
+                    `;
+                    edgeInputsContainer.appendChild(div);
+                }
+
+                // --- リアルタイム制限ロジック ---
+                const updateConstraints = (triggeredInputId = null) => {
+                    const inputs = [];
+                    for (let i = 0; i < n; i++) {
+                        inputs.push(document.getElementById(`edge-val-${i}`));
+                    }
+
+                    inputs.forEach((input, i) => {
+                        // 自分以外の入力欄の最大値を探す
+                        let maxOther = 0;
+                        inputs.forEach((otherInput, j) => {
+                            if (i !== j) {
+                                const val = parseFloat(otherInput.value);
+                                if (!isNaN(val) && val > maxOther) maxOther = val;
+                            }
+                        });
+
+                        // 自分以外の最大値に基づいて、自分が取れる安全な最低値を計算
+                        let minSafeValue = 1;
+                        if (maxOther > 0) {
+                            if (n === 3) {
+                                minSafeValue = Math.floor(maxOther / 2) + 1;
+                            } else {
+                                minSafeValue = Math.floor(maxOther * Math.sin(Math.PI / (2 * (n - 1)))) + 1;
+                            }
+                        }
+
+                        // inputタグのmin属性を更新 (下矢印でこれ以上下がらなくなる)
+                        input.min = minSafeValue;
+
+                        // 現在値が下限を下回っていれば補正
+                        const currentVal = parseFloat(input.value);
+                        if (!isNaN(currentVal) && currentVal < minSafeValue) {
+                            input.value = minSafeValue;
+                            // ユーザーが直接操作した以外の枠が補正された場合のみ光らせる
+                            if (input.id !== triggeredInputId) {
+                                input.classList.add('bg-primary/10', 'transition-colors', 'duration-300');
+                                setTimeout(() => input.classList.remove('bg-primary/10'), 300);
+                            }
+                        }
+                    });
+                };
+
+                // 各入力欄にイベントを追加
+                for (let i = 0; i < n; i++) {
+                    const input = document.getElementById(`edge-val-${i}`);
+                    input.addEventListener('input', (e) => {
+                        updateConstraints(e.target.id);
+                    });
+                }
+                
+                // 生成時にも一度実行して、初期値に対するmin属性をセットしておく
+                updateConstraints();
+            }
+
+            selectPolygon.addEventListener('change', generateEdgeInputs);
+            generateEdgeInputs(); // 初期化
+
+            // 「立体を作成」ボタンの処理
+            btnCreate.addEventListener('click', () => {
+                const val = selectPolygon.value;
+                const h = parseFloat(document.getElementById('input-height').value);
+                if (isNaN(h) || h <= 0) {
+                    showError("高さに正しい数値を入力してください。");
+                    return;
+                }
+
+                if (val === 'circle') {
+                    const d = parseFloat(document.getElementById('input-diameter').value);
+                    if (isNaN(d) || d < 2 || d > 20) {
+                        showError("直径は2〜20の正しい数値を入力してください。");
+                        return;
+                    }
+                    
+                    setupError.classList.add('hidden'); // エラー非表示
+                    
+                    currentShape = 'circle';
+                    circleData = { d, h };
+                    
+                    document.getElementById('info-poly-name').textContent = `円柱`;
+                    document.getElementById('info-height').textContent = `${h} cm`;
+
+                    screenSetup.classList.add('opacity-0');
+                    setTimeout(() => {
+                        screenSetup.classList.add('hidden');
+                        screenWorkspace.classList.remove('hidden');
+                        
+                        document.getElementById('status-panel').style.display = 'none'; // ステータス隠す
+
+                        if (!scene) init3D();
+                        update3DSceneForCircle();
+                        show2DCanvasForCircle();
+                        
+                        window.dispatchEvent(new Event('resize'));
+                    }, 500);
+                    return;
+                }
+
+                // 多角形処理
+                currentShape = 'polygon';
+                document.getElementById('status-panel').style.display = 'block';
+
+                const n = parseInt(val);
+                const edges = [];
+                for (let i = 0; i < n; i++) {
+                    const edgeVal = parseFloat(document.getElementById(`edge-val-${i}`).value);
+                    if (isNaN(edgeVal) || edgeVal <= 0) {
+                        showError("すべての辺に1以上の正しい数値を入力してください。");
+                        return;
+                    }
+                    edges.push(edgeVal);
+                }
+
+                // 多角形が成立するかどうかの計算と座標取得
+                const polyResult = getPolygonVertices(edges);
+                if (polyResult.error) {
+                    showError(polyResult.error);
+                    return;
+                }
+
+                setupError.classList.add('hidden'); // エラー非表示
+                
+                // データ構築と画面遷移
+                buildModelData(polyResult.vertices, edges, h);
+                
+                // UI表示更新
+                const kanjiNumbers = ["", "", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+                document.getElementById('info-poly-name').textContent = `${kanjiNumbers[n] || n}角柱`;
+                document.getElementById('info-height').textContent = `${h} cm`;
+
+                screenSetup.classList.add('opacity-0');
+                setTimeout(() => {
+                    screenSetup.classList.add('hidden');
+                    screenWorkspace.classList.remove('hidden');
+                    // Three.jsの初期化またはリサイズ対応
+                    if (!scene) init3D();
+                    update3DScene();
+                    // リサイズイベントを発火させてCanvasサイズを合わせる
+                    window.dispatchEvent(new Event('resize'));
+                }, 500);
+            });
+
+            function showError(msg) {
+                setupError.innerHTML = `<span class="material-icons mr-2 text-rose-500">error_outline</span><span>${msg}</span>`;
+                setupError.classList.remove('hidden');
+            }
+
+            // 「設定に戻る」ボタン
+            btnBack.addEventListener('click', () => {
+                screenWorkspace.classList.add('hidden');
+                screenSetup.classList.remove('hidden');
+                setTimeout(() => screenSetup.classList.remove('opacity-0'), 50);
+            });
+
+
+            // ==========================================
+            // 数学・ジオメトリ ロジック
+            // ==========================================
+            
+            // 任意の辺の長さから円に内接する多角形の頂点座標を計算する関数
+            function getPolygonVertices(edges) {
+                const n = edges.length;
+                const maxEdge = Math.max(...edges);
+                const sumEdges = edges.reduce((a, b) => a + b, 0);
+
+                // 成立条件1: 最大辺 < 他の辺の和
+                if (maxEdge >= sumEdges - maxEdge) {
+                    return { error: "一番長い辺が長すぎて、多角形が閉じません。長さを調整してください。" };
+                }
+
+                // 三角形の場合は余弦定理で確実に座標を出す (円に内接する制約を無視)
+                if (n === 3) {
+                    const c = edges[0];
+                    const a = edges[1];
+                    const b = edges[2];
+                    
+                    // 余弦定理で 頂点0の内角 theta を求める
+                    const cosTheta = (b * b + c * c - a * a) / (2 * b * c);
+                    const theta = Math.acos(Math.max(-1, Math.min(1, cosTheta))); // 誤差によるNaN防止
+                    
+                    const p0 = { x: 0, y: 0 };
+                    const p1 = { x: c, y: 0 };
+                    const p2 = { x: b * Math.cos(theta), y: b * Math.sin(theta) };
+                    
+                    // 重心を求めて原点に合わせる(3Dの回転軸を綺麗にするため)
+                    const gx = (p0.x + p1.x + p2.x) / 3;
+                    const gy = (p0.y + p1.y + p2.y) / 3;
+                    
+                    const vertices = [
+                        { x: p0.x - gx, y: p0.y - gy },
+                        { x: p1.x - gx, y: p1.y - gy },
+                        { x: p2.x - gx, y: p2.y - gy }
+                    ];
+                    return { vertices, R: maxEdge }; 
+                }
+
+                // 中心が外側になるかのチェック (極端ないびつさの排除)
+                let maxIdx = edges.indexOf(maxEdge);
+                let sumOtherAngles = 0;
+                for (let i = 0; i < n; i++) {
+                    if (i !== maxIdx) sumOtherAngles += 2 * Math.asin(edges[i] / maxEdge); // 半径 R = maxEdge / 2 のとき
+                }
+                if (sumOtherAngles <= Math.PI + 0.01) {
+                    return { error: "形がいびつすぎて作成できません。一番長い辺に対して、他の辺が短すぎます。" };
+                }
+
+                // 二分探索で半径 R を求める
+                let left = maxEdge / 2;
+                let right = sumEdges;
+                let R = (left + right) / 2;
+                
+                for (let iter = 0; iter < 50; iter++) {
+                    R = (left + right) / 2;
+                    let angleSum = 0;
+                    for (let i = 0; i < n; i++) angleSum += 2 * Math.asin(edges[i] / (2 * R));
+                    if (angleSum > 2 * Math.PI) left = R;
+                    else right = R;
+                }
+
+                // 頂点座標の生成 (反時計回り)
+                const vertices = [];
+                let currentAngle = 0;
+                for (let i = 0; i < n; i++) {
+                    vertices.push({
+                        x: R * Math.cos(currentAngle),
+                        y: R * Math.sin(currentAngle)
+                    });
+                    currentAngle += 2 * Math.asin(edges[i] / (2 * R));
+                }
+                
+                return { vertices, R };
+            }
+
+            // ==========================================
+            // 汎用データ構造構築
+            // ==========================================
+            let facesData = [];
+            let edgesData = [];
+            let targetCutCount = 0;
+            let currentCutCount = 0;
+
+            function buildModelData(baseVerts2D, edgeLengths, h) {
+                const n = baseVerts2D.length;
+                const vertices3D = [];
+                const faceIndices = [];
+
+                // 1. 3D頂点の構築
+                // 下底面の頂点 (0 ~ n-1)
+                for (let i = 0; i < n; i++) {
+                    vertices3D.push(new THREE.Vector3(baseVerts2D[i].x, -h/2, baseVerts2D[i].y));
+                }
+                // 上底面の頂点 (n ~ 2n-1)
+                for (let i = 0; i < n; i++) {
+                    vertices3D.push(new THREE.Vector3(baseVerts2D[i].x, h/2, baseVerts2D[i].y));
+                }
+
+                // 2. 面のインデックス構築 (外側から見て反時計回りになるように)
+                // 下底面: 上から見ると反時計回りなので、下から見ると時計回り。逆順にする。
+                const bottomFace = [];
+                for (let i = n - 1; i >= 0; i--) bottomFace.push(i);
+                faceIndices.push(bottomFace);
+
+                // 上底面: 上から見て反時計回り。
+                const topFace = [];
+                for (let i = 0; i < n; i++) topFace.push(i + n);
+                faceIndices.push(topFace);
+
+                // 側面: i番目の辺に対して
+                for (let i = 0; i < n; i++) {
+                    const next = (i + 1) % n;
+                    // [左下, 右下, 右上, 左上]
+                    faceIndices.push([i, next, next + n, i + n]);
+                }
+
+                // 3. グラフ(facesData, edgesData)の構築
+                buildGraphFromFaces(vertices3D, faceIndices);
+                updateStatusUI();
+                hide2DCanvas(); // 新しい立体を作った時は隠す
+            }
+
+            function buildGraphFromFaces(vertices3D, faceIndices) {
+                facesData = [];
+                edgesData = [];
+                const edgesMap = new Map();
+                let edgeId = 0;
+
+                faceIndices.forEach((fIndices, fId) => {
+                    const pts3D = fIndices.map(idx => vertices3D[idx]);
+                    
+                    // ローカル2D座標を計算 (面法線と基底ベクトルの導出)
+                    const v0 = pts3D[0], v1 = pts3D[1], v2 = pts3D[2];
+                    const vec1 = new THREE.Vector3().subVectors(v1, v0);
+                    const vec2 = new THREE.Vector3().subVectors(v2, v0);
+                    const normal = new THREE.Vector3().crossVectors(vec1, vec2).normalize();
+                    const xAxis = vec1.clone().normalize();
+                    const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
+
+                    const localVerts = pts3D.map(p => {
+                        const vec = new THREE.Vector3().subVectors(p, v0);
+                        return { x: vec.dot(xAxis), y: vec.dot(yAxis) };
+                    });
+
+                    facesData.push({ id: fId, localVerts, pts3D });
+
+                    // エッジ抽出
+                    for(let i=0; i<fIndices.length; i++) {
+                        const vA = fIndices[i];
+                        const vB = fIndices[(i+1)%fIndices.length];
+                        const key = vA < vB ? `${vA}-${vB}` : `${vB}-${vA}`;
+                        
+                        if(!edgesMap.has(key)) {
+                            edgesMap.set(key, { id: edgeId++, f1: fId, l1: i, f2: -1, l2: -1 });
+                        } else {
+                            const edge = edgesMap.get(key);
+                            edge.f2 = fId; edge.l2 = i;
+                            edgesData.push({...edge, isCut: false, mesh: null});
+                        }
+                    }
+                });
+
+                targetCutCount = edgesData.length - (facesData.length - 1);
+                currentCutCount = 0;
+            }
+
+            // 展開可能判定 (木構造チェック)
+            function checkUnfoldability() {
+                const numFaces = facesData.length;
+                const uncutEdges = edgesData.filter(e => !e.isCut);
+                if (uncutEdges.length !== numFaces - 1) return false;
+
+                const parent = Array.from({length: numFaces}, (_, i) => i);
+                function find(i) { return parent[i] === i ? i : parent[i] = find(parent[i]); }
+                function union(i, j) {
+                    let rootI = find(i), rootJ = find(j);
+                    if (rootI !== rootJ) { parent[rootI] = rootJ; return true; }
+                    return false;
+                }
+
+                let components = numFaces;
+                for (let e of uncutEdges) {
+                    if (union(e.f1, e.f2)) components--;
+                    else return false; 
+                }
+                return components === 1; 
+            }
+
+            // UI更新
+            const statusMsg = document.getElementById('status-message');
+            const cutProgress = document.getElementById('cut-progress');
+            const targetCutsEl = document.getElementById('target-cuts');
+            
+            function updateStatusUI() {
+                targetCutsEl.textContent = targetCutCount;
+                cutProgress.style.width = Math.min(100, (currentCutCount / targetCutCount) * 100) + '%';
+
+                if (currentCutCount < targetCutCount) {
+                    statusMsg.textContent = `あと ${targetCutCount - currentCutCount} 箇所 切ってください`;
+                    statusMsg.className = "text-center font-bold text-[15px] py-3 rounded-xl bg-slate-50 text-slate-500 transition-colors border border-slate-100 shadow-sm";
+                    hide2DCanvas();
+                } else if (currentCutCount === targetCutCount) {
+                    if (checkUnfoldability()) {
+                        statusMsg.textContent = "展開可能！右に展開図を表示します";
+                        statusMsg.className = "text-center font-bold text-[15px] py-3 rounded-xl bg-green-50 border border-green-200 text-green-600 shadow-sm";
+                        uiOverlay.querySelector('div').innerHTML = '<span class="material-icons text-base mr-2 text-green-500">check_circle</span>展開図が完成しました！';
+                        show2DCanvas();
+                    } else {
+                        statusMsg.textContent = "面がバラバラになってしまいます！";
+                        statusMsg.className = "text-center font-bold text-[15px] py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 shadow-sm";
+                        hide2DCanvas();
+                    }
+                } else {
+                    statusMsg.textContent = "切りすぎています！戻してください";
+                    statusMsg.className = "text-center font-bold text-[15px] py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 shadow-sm";
+                    hide2DCanvas();
+                }
+            }
+
+
+            // ==========================================
+            // 3D ビューア (Three.js)
+            // ==========================================
+            const container3d = document.getElementById('scene-container');
+            let scene, camera, renderer, controls, meshGroup;
+            let interactableMeshes = [];
+            let raycaster = new THREE.Raycaster();
+            let mouse = new THREE.Vector2();
+            let hoveredMesh = null;
+
+            // 切断可能か判定 (その辺を切ると面がバラバラになる「橋」かどうかを判定)
+            function canCutEdge(targetEdge) {
+                const numFaces = facesData.length;
+                const remainingEdges = edgesData.filter(e => !e.isCut && e.id !== targetEdge.id);
+                
+                const parent = Array.from({length: numFaces}, (_, i) => i);
+                function find(i) { return parent[i] === i ? i : parent[i] = find(parent[i]); }
+                function union(i, j) {
+                    let rootI = find(i), rootJ = find(j);
+                    if (rootI !== rootJ) { parent[rootI] = rootJ; return true; }
+                    return false;
+                }
+
+                let components = numFaces;
+                for (let e of remainingEdges) {
+                    if (union(e.f1, e.f2)) components--;
+                }
+                return components === 1;
+            }
+
+            // メッシュの見た目(色・サイズ)を更新する関数
+            function updateMeshAppearance(mesh) {
+                if (!mesh) return;
+                const edge = mesh.userData.edgeData;
+                const isHovered = (mesh === hoveredMesh);
+
+                if (edge.isCut) {
+                    // 切断済み: 赤 (ホバー時は少し明るい赤)
+                    mesh.material.color.setHex(isHovered ? 0xfb7185 : 0xf43f5e);
+                    mesh.scale.set(0.6, 1, 0.6);
+                } else {
+                    mesh.scale.set(1, 1, 1);
+                    if (!canCutEdge(edge)) {
+                        // 切断不可 (これ以上切るとバラバラになる辺): 濃いグレー
+                        mesh.material.color.setHex(0x94a3b8);
+                    } else {
+                        // 切断可能: 通常は薄いグレー、ホバー時は水色
+                        mesh.material.color.setHex(isHovered ? 0x38bdf8 : 0xe2e8f0);
+                    }
+                }
+            }
+
+            // すべての辺の見た目を一括更新する
+            function updateAllMeshesAppearance() {
+                interactableMeshes.forEach(mesh => updateMeshAppearance(mesh));
+            }
+
+            function update3DSceneForCircle() {
+                if(!meshGroup) return;
+                while(meshGroup.children.length > 0){ 
+                    const child = meshGroup.children[0]; meshGroup.remove(child); 
+                    if(child.geometry) child.geometry.dispose(); if(child.material) child.material.dispose();
+                }
+                interactableMeshes = [];
+
+                const d = circleData.d;
+                const h = circleData.h;
+                const r = d / 2;
+
+                // 上面
+                const topGeom = new THREE.CircleGeometry(r, 64);
+                const topMat = new THREE.MeshBasicMaterial({ color: 0xBBF7D0, side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+                const topMesh = new THREE.Mesh(topGeom, topMat);
+                topMesh.rotation.x = -Math.PI / 2;
+                topMesh.position.y = h / 2;
+                meshGroup.add(topMesh);
+
+                // 下面
+                const bottomGeom = new THREE.CircleGeometry(r, 64);
+                const bottomMat = new THREE.MeshBasicMaterial({ color: 0xBBF7D0, side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+                const bottomMesh = new THREE.Mesh(bottomGeom, bottomMat);
+                bottomMesh.rotation.x = Math.PI / 2;
+                bottomMesh.position.y = -h / 2;
+                meshGroup.add(bottomMesh);
+
+                // 側面
+                const sideGeom = new THREE.CylinderGeometry(r, r, h, 64, 1, true);
+                const sideMat = new THREE.MeshBasicMaterial({ color: 0xBFDBFE, side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+                const sideMesh = new THREE.Mesh(sideGeom, sideMat);
+                meshGroup.add(sideMesh);
+
+                // 輪郭線
+                const edgeMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, linewidth: 2 });
+                const topEdgeGeom = new THREE.EdgesGeometry(topGeom);
+                const topEdgeLines = new THREE.LineSegments(topEdgeGeom, edgeMat);
+                topMesh.add(topEdgeLines);
+                
+                const bottomEdgeGeom = new THREE.EdgesGeometry(bottomGeom);
+                const bottomEdgeLines = new THREE.LineSegments(bottomEdgeGeom, edgeMat);
+                bottomMesh.add(bottomEdgeLines);
+
+                const maxDist = Math.max(r, h/2);
+                camera.position.set(maxDist*2.5, maxDist*2.0, maxDist*3.0);
+                camera.lookAt(0, 0, 0); controls.target.set(0, 0, 0);
+            }
+
+            function init3D() {
+                scene = new THREE.Scene();
+                camera = new THREE.PerspectiveCamera(45, container3d.clientWidth / container3d.clientHeight, 0.1, 1000);
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                renderer.setSize(container3d.clientWidth, container3d.clientHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+                container3d.appendChild(renderer.domElement);
+
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true; controls.dampingFactor = 0.05;
+
+                scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+                const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+                dirLight.position.set(10, 20, 15); scene.add(dirLight);
+                const fillLight = new THREE.DirectionalLight(0xffffff, 0.3);
+                fillLight.position.set(-10, -10, -15); scene.add(fillLight);
+
+                meshGroup = new THREE.Group(); scene.add(meshGroup);
+
+                renderer.domElement.addEventListener('pointerdown', onPointerDown);
+                renderer.domElement.addEventListener('pointermove', onPointerMove);
+                window.addEventListener('resize', () => {
+                    if(!camera || !renderer || screenWorkspace.classList.contains('hidden')) return;
+                    camera.aspect = container3d.clientWidth / container3d.clientHeight;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(container3d.clientWidth, container3d.clientHeight);
+                });
+                
+                requestAnimationFrame(function animate() {
+                    requestAnimationFrame(animate);
+                    if(!screenWorkspace.classList.contains('hidden')) {
+                        controls.update(); 
+                        renderer.render(scene, camera);
+                    }
+                });
+            }
+
+            function update3DScene() {
+                if(!meshGroup) return;
+                while(meshGroup.children.length > 0){ 
+                    const child = meshGroup.children[0]; meshGroup.remove(child); 
+                    if(child.geometry) child.geometry.dispose(); if(child.material) child.material.dispose();
+                }
+                interactableMeshes = [];
+
+                facesData.forEach((face, i) => {
+                    // 底面(id=0, 1)は緑系、側面は青系
+                    // MeshBasicMaterialを使用して光の影響(陰影)をなくし、全く同じ色で表示する
+                    const faceColor = (i === 0 || i === 1) ? 0xBBF7D0 : 0xBFDBFE;
+                    const faceMat = new THREE.MeshBasicMaterial({ 
+                        color: faceColor, 
+                        side: THREE.DoubleSide,
+                        transparent: true, opacity: 0.6, // ← 透明度をさらに上げる (0.85 -> 0.6)
+                        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+                    });
+
+                    const geom = new THREE.BufferGeometry();
+                    const vertices = [];
+                    const pts = face.pts3D;
+                    // 多角形を三角形ファンで分割 (凸多角形前提)
+                    for(let j=1; j<pts.length-1; j++) {
+                        vertices.push(pts[0].x, pts[0].y, pts[0].z);
+                        vertices.push(pts[j].x, pts[j].y, pts[j].z);
+                        vertices.push(pts[j+1].x, pts[j+1].y, pts[j+1].z);
+                    }
+                    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices), 3));
+                    geom.computeVertexNormals();
+                    const mesh = new THREE.Mesh(geom, faceMat);
+                    mesh.userData = { isFace: true }; // ★面であることを記録
+                    meshGroup.add(mesh);
+                });
+
+                let maxDist = 0;
+                edgesData.forEach(edge => {
+                    const pts = facesData[edge.f1].pts3D;
+                    const p1 = pts[edge.l1], p2 = pts[(edge.l1 + 1) % pts.length];
+                    const dist = p1.distanceTo(p2);
+                    maxDist = Math.max(maxDist, p1.length(), p2.length());
+
+                    // 辺を細く変更 (0.35 -> 0.12)
+                    const cylGeom = new THREE.CylinderGeometry(0.12, 0.12, dist, 8);
+                    const cylMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+                    const mesh = new THREE.Mesh(cylGeom, cylMat);
+                    mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+                    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+                    mesh.userData = { edgeData: edge, isEdge: true }; // ★辺であることを記録
+                    meshGroup.add(mesh);
+                    interactableMeshes.push(mesh);
+                    edge.mesh = mesh;
+                });
+
+                camera.position.set(maxDist*1.5, maxDist*1.2, maxDist*2.0);
+                camera.lookAt(0, 0, 0); controls.target.set(0, 0, 0);
+
+                // 初期状態の辺の色と切断可否を一括判定して反映
+                updateAllMeshesAppearance();
+            }
+
+            // マウス位置から「見えている(手前にある)辺」だけを取得する関数
+            function getVisibleEdgeMesh() {
+                raycaster.setFromCamera(mouse, camera);
+                // 面も含めてすべてのメッシュ(meshGroup.children)と交差判定を行う
+                const intersects = raycaster.intersectObjects(meshGroup.children);
+                
+                if (intersects.length > 0) {
+                    const firstHitDistance = intersects[0].distance;
+                    for (let i = 0; i < intersects.length; i++) {
+                        const hit = intersects[i];
+                        // 一番手前の交差点から少しでも奥にあれば「面に隠れている」とみなす
+                        // (面と手前の辺の重なり誤差を考慮して 0.5 の猶予を持たせる)
+                        if (hit.distance > firstHitDistance + 0.5) break;
+                        
+                        // ヒットしたものが「辺」であればそれを返す
+                        if (hit.object.userData && hit.object.userData.isEdge) {
+                            return hit.object;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            function onPointerMove(e) {
+                if (screenWorkspace.classList.contains('hidden')) return;
+                const rect = renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                
+                // 見えている辺だけを判定の対象にする
+                const targetMesh = getVisibleEdgeMesh();
+
+                if (hoveredMesh !== targetMesh) {
+                    const prevHovered = hoveredMesh;
+                    hoveredMesh = targetMesh;
+                    
+                    if (prevHovered) updateMeshAppearance(prevHovered);
+                    
+                    if (hoveredMesh) {
+                        updateMeshAppearance(hoveredMesh);
+                        // カーソルの変更
+                        const edge = hoveredMesh.userData.edgeData;
+                        if (!edge.isCut && !canCutEdge(edge)) {
+                            renderer.domElement.style.cursor = 'not-allowed';
+                        } else {
+                            renderer.domElement.style.cursor = 'pointer';
+                        }
+                    } else {
+                        renderer.domElement.style.cursor = 'pointer';
+                    }
+                }
+            }
+
+            function onPointerDown(e) {
+                if (screenWorkspace.classList.contains('hidden')) return;
+                const rect = renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                
+                // 見えている辺だけを判定の対象にする
+                const targetMesh = getVisibleEdgeMesh();
+
+                if (targetMesh) {
+                    const edge = targetMesh.userData.edgeData;
+                    
+                    // 切ってはいけない辺(バラバラになる辺)をクリックした場合は何もしない
+                    if (!edge.isCut && !canCutEdge(edge)) return;
+                    
+                    edge.isCut = !edge.isCut;
+                    currentCutCount += edge.isCut ? 1 : -1;
+                    
+                    // 他の辺の切断可能状態も変化するため全体を更新
+                    updateAllMeshesAppearance();
+                    updateStatusUI();
+                }
+            }
+
+
+            // ==========================================
+            // 2D 展開図ジェネレーター
+            // ==========================================
+            const canvas = document.getElementById('canvas2d');
+            const ctx = canvas.getContext('2d');
+            const uiOverlay = document.getElementById('ui-overlay');
+            const placeholder = document.getElementById('placeholder');
+            
+            let zoom2D = 1.0, panX = 0, panY = 0;
+            let isDragging2D = false, dragStartX = 0, dragStartY = 0;
+            let world2DPolygons = [];
+
+            function hide2DCanvas() {
+                canvas.classList.remove('opacity-100'); canvas.classList.add('opacity-0');
+                uiOverlay.classList.remove('opacity-100'); uiOverlay.classList.add('opacity-0');
+                placeholder.classList.remove('opacity-0'); placeholder.classList.add('opacity-100');
+                setTimeout(() => { if(canvas.classList.contains('opacity-0')) { canvas.style.pointerEvents = 'none'; uiOverlay.style.pointerEvents = 'none'; } }, 500);
+            }
+
+            function show2DCanvas() {
+                calculate2DUnfold(); 
+                canvas.style.pointerEvents = 'auto'; uiOverlay.style.pointerEvents = 'auto';
+                canvas.classList.remove('opacity-0'); canvas.classList.add('opacity-100');
+                uiOverlay.classList.remove('opacity-0'); uiOverlay.classList.add('opacity-100');
+                placeholder.classList.remove('opacity-100'); placeholder.classList.add('opacity-0');
+                reset2DView();
+            }
+
+            function show2DCanvasForCircle() {
+                canvas.style.pointerEvents = 'auto'; uiOverlay.style.pointerEvents = 'auto';
+                canvas.classList.remove('opacity-0'); canvas.classList.add('opacity-100');
+                uiOverlay.classList.remove('opacity-0'); uiOverlay.classList.add('opacity-100');
+                placeholder.classList.remove('opacity-100'); placeholder.classList.add('opacity-0');
+                uiOverlay.querySelector('div').innerHTML = '<span class="material-icons text-base mr-2 text-green-500">check_circle</span>円柱の展開図です';
+                reset2DView();
+            }
+
+            function calculate2DUnfold() {
+                const uncutEdges = edgesData.filter(e => !e.isCut);
+                const adj = Array.from({length: facesData.length}, () => []);
+                uncutEdges.forEach(e => {
+                    adj[e.f1].push({to: e.f2, edge: e}); adj[e.f2].push({to: e.f1, edge: e});
+                });
+
+                world2DPolygons = Array.from({length: facesData.length}, () => null);
+                const visited = new Array(facesData.length).fill(false);
+
+                // ベースとする面を「最初の側面 (id=2)」に設定
+                // これにより、側面の高さを縦(Y軸)、辺を横(X軸)として方眼に合わせる
+                const baseId = 2;
+                world2DPolygons[baseId] = facesData[baseId].localVerts.map(v => ({x: v.x, y: v.y}));
+                visited[baseId] = true;
+
+                function dfs(u) {
+                    for (let neighbor of adj[u]) {
+                        const v = neighbor.to;
+                        if (visited[v]) continue;
+
+                        const e = neighbor.edge;
+                        const uLocIdx = (e.f1 === u) ? e.l1 : e.l2;
+                        const p1 = world2DPolygons[u][uLocIdx];
+                        const p2 = world2DPolygons[u][(uLocIdx + 1) % world2DPolygons[u].length];
+
+                        const vLocIdx = (e.f1 === v) ? e.l1 : e.l2;
+                        const q1 = facesData[v].localVerts[vLocIdx];
+                        const q2 = facesData[v].localVerts[(vLocIdx + 1) % facesData[v].localVerts.length];
+
+                        // 回転角の計算: q1->q2 ベクトルを p2->p1 ベクトルに合わせる
+                        const angle = Math.atan2(p1.y - p2.y, p1.x - p2.x) - Math.atan2(q2.y - q1.y, q2.x - q1.x);
+
+                        world2DPolygons[v] = facesData[v].localVerts.map(q => {
+                            let tx = q.x - q1.x, ty = q.y - q1.y;
+                            let rx = tx * Math.cos(angle) - ty * Math.sin(angle);
+                            let ry = tx * Math.sin(angle) + ty * Math.cos(angle);
+                            return { x: rx + p2.x, y: ry + p2.y };
+                        });
+
+                        visited[v] = true; dfs(v);
+                    }
+                }
+                dfs(baseId);
+            }
+
+            function draw2D() {
+                if (!canvas.classList.contains('opacity-100')) return;
+
+                if (currentShape === 'circle') {
+                    draw2DCircle();
+                    return;
+                }
+
+                if (!world2DPolygons[0]) return;
+                
+                const rect = document.getElementById('preview-container').getBoundingClientRect();
+                const dpr = window.devicePixelRatio || 1;
+                canvas.width = rect.width * dpr; canvas.height = rect.height * dpr;
+                ctx.scale(dpr, dpr); ctx.clearRect(0, 0, rect.width, rect.height);
+                
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                world2DPolygons.forEach(poly => {
+                    if(!poly) return;
+                    poly.forEach(p => {
+                        if(p.x < minX) minX = p.x; if(p.x > maxX) maxX = p.x;
+                        if(p.y < minY) minY = p.y; if(p.y > maxY) maxY = p.y;
+                    });
+                });
+
+                const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+                const baseScale = 20; // 1cm = 20px (方眼のデフォルトサイズに合わせて固定)
+                const finalScale = baseScale * zoom2D;
+
+                const offsetX = rect.width / 2 - cx * finalScale + panX;
+                const offsetY = rect.height / 2 - cy * finalScale + panY;
+
+                // 背景の方眼を連動させる
+                const previewContainer = document.getElementById('preview-container');
+                previewContainer.style.backgroundSize = `${finalScale}px ${finalScale}px`;
+                previewContainer.style.backgroundPosition = `${offsetX}px ${offsetY}px`;
+
+                ctx.save();
+                ctx.translate(offsetX, offsetY); ctx.scale(finalScale, finalScale);
+                ctx.lineJoin = 'round';
+
+                // 面の描画
+                world2DPolygons.forEach((poly, i) => {
+                    if (!poly) return;
+                    ctx.beginPath(); ctx.moveTo(poly[0].x, poly[0].y);
+                    for(let j=1; j<poly.length; j++) ctx.lineTo(poly[j].x, poly[j].y);
+                    ctx.closePath();
+                    
+                    // 3Dモデルに合わせて底面と側面の色を分ける
+                    ctx.fillStyle = (i === 0 || i === 1) ? 'rgba(187, 247, 208, 0.9)' : 'rgba(191, 219, 254, 0.9)';
+                    ctx.fill();
+                    ctx.lineWidth = 1.5 / finalScale; ctx.strokeStyle = '#334155'; ctx.stroke(); // 枠線を少し細くしてスッキリ
+                });
+
+                // 折り線 (切っていない辺)
+                ctx.lineWidth = 1.2 / finalScale; // 折り線も少し細く
+                ctx.setLineDash([8/finalScale, 6/finalScale]);
+                ctx.strokeStyle = '#64748b';
+                
+                edgesData.filter(e => !e.isCut).forEach(e => {
+                    const poly = world2DPolygons[e.f1];
+                    if(!poly) return;
+                    const p1 = poly[e.l1], p2 = poly[(e.l1+1)%poly.length];
+                    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+                });
+
+                // 辺の長さのテキスト描画
+                ctx.fillStyle = '#334155';
+                // boldをやめて少し大きく、つぶれないように調整
+                ctx.font = `500 ${14/finalScale}px 'UD Digi Kyokasho N-R', 'Klee One', 'Noto Serif JP', serif`;
+                ctx.textAlign = 'center';
+
+                const drawnEdges = new Set();
+                world2DPolygons.forEach((poly, fId) => {
+                    if (!poly) return;
+                    for (let lId = 0; lId < poly.length; lId++) {
+                        const p1 = poly[lId];
+                        const p2 = poly[(lId + 1) % poly.length];
+                        
+                        let edge = edgesData.find(e => (e.f1 === fId && e.l1 === lId) || (e.f2 === fId && e.l2 === lId));
+                        if (!edge) continue;
+
+                        // 切っていない辺（折り線）の場合は、重なりを防ぐため1回だけ描画する
+                        if (!edge.isCut && drawnEdges.has(edge.id)) continue;
+                        drawnEdges.add(edge.id);
+
+                        const p3d1 = facesData[fId].pts3D[lId];
+                        const p3d2 = facesData[fId].pts3D[(lId+1)%facesData[fId].pts3D.length];
+                        const length = Math.round(p3d1.distanceTo(p3d2) * 10) / 10;
+
+                        const mx = (p1.x + p2.x) / 2;
+                        const my = (p1.y + p2.y) / 2;
+                        let angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+                        
+                        ctx.save();
+                        ctx.translate(mx, my);
+                        
+                        // 文字が常に上(または読みやすい向き)を向くように調整
+                        let yOffset = -4 / finalScale;
+                        ctx.textBaseline = 'bottom';
+                        if (angle > Math.PI / 2 || angle <= -Math.PI / 2) {
+                            angle += Math.PI;
+                            ctx.textBaseline = 'top';
+                            yOffset = 4 / finalScale;
+                        }
+                        
+                        ctx.rotate(angle);
+                        
+                        // 白フチを少し細くして文字をつぶれにくくする
+                        ctx.lineWidth = 3 / finalScale;
+                        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                        ctx.lineJoin = 'round';
+                        ctx.strokeText(`${length} cm`, 0, yOffset);
+                        ctx.fillText(`${length} cm`, 0, yOffset);
+                        ctx.restore();
+                    }
+                });
+
+                ctx.restore();
+            }
+
+            function draw2DCircle() {
+                const d = circleData.d;
+                const h = circleData.h;
+                const r = d / 2;
+                const w = d * 3.14; // 円周率を3.14に変更
+
+                const rect = document.getElementById('preview-container').getBoundingClientRect();
+                const dpr = window.devicePixelRatio || 1;
+                canvas.width = rect.width * dpr; canvas.height = rect.height * dpr;
+                ctx.scale(dpr, dpr); ctx.clearRect(0, 0, rect.width, rect.height);
+
+                const cx = 0, cy = 0;
+                const baseScale = 20; 
+                const finalScale = baseScale * zoom2D;
+
+                const offsetX = rect.width / 2 - cx * finalScale + panX;
+                const offsetY = rect.height / 2 - cy * finalScale + panY;
+
+                const previewContainer = document.getElementById('preview-container');
+                previewContainer.style.backgroundSize = `${finalScale}px ${finalScale}px`;
+                previewContainer.style.backgroundPosition = `${offsetX}px ${offsetY}px`;
+
+                ctx.save();
+                ctx.translate(offsetX, offsetY); ctx.scale(finalScale, finalScale);
+                ctx.lineJoin = 'round';
+
+                // 側面（長方形）
+                ctx.fillStyle = 'rgba(191, 219, 254, 0.9)'; // 青系
+                ctx.fillRect(-w/2, -h/2, w, h);
+                ctx.lineWidth = 1.5 / finalScale; ctx.strokeStyle = '#334155'; // 枠線を少し細く
+                ctx.strokeRect(-w/2, -h/2, w, h);
+
+                // 上面（円）
+                ctx.fillStyle = 'rgba(187, 247, 208, 0.9)'; // 緑系
+                ctx.beginPath();
+                ctx.arc(0, -h/2 - r, r, 0, Math.PI * 2); // 描画自体は真円を保つためMath.PIを使用
+                ctx.fill();
+                ctx.stroke();
+
+                // 下面（円）
+                ctx.beginPath();
+                ctx.arc(0, h/2 + r, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // テキスト描画
+                ctx.fillStyle = '#334155';
+                ctx.font = `500 ${14/finalScale}px 'UD Digi Kyokasho N-R', 'Klee One', 'Noto Serif JP', serif`; // 太字を解除しサイズ調整
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // 側面の高さ
+                ctx.save();
+                ctx.translate(-w/2 - 10/finalScale, 0);
+                ctx.rotate(-Math.PI/2);
+                ctx.lineWidth = 3 / finalScale; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; // 白フチを細く
+                ctx.strokeText(`${h} cm`, 0, 0);
+                ctx.fillText(`${h} cm`, 0, 0);
+                ctx.restore();
+
+                // 側面の横幅(円周) - 長方形の上辺の内側に配置して「横の長さ」だと分かりやすくする
+                ctx.save();
+                ctx.translate(0, -h/2 + 12/finalScale); 
+                ctx.lineWidth = 3 / finalScale; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                const wText = Number.isInteger(w) ? w : (Math.round(w * 100) / 100); // 3.14計算後の数値を整理
+                ctx.strokeText(`${wText} cm`, 0, 0);
+                ctx.fillText(`${wText} cm`, 0, 0);
+                ctx.restore();
+
+                // 円の直径
+                ctx.beginPath();
+                ctx.moveTo(-r, -h/2 - r);
+                ctx.lineTo(r, -h/2 - r);
+                ctx.lineWidth = 1 / finalScale; // 破線を少し細く
+                ctx.setLineDash([4/finalScale, 4/finalScale]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                ctx.save();
+                ctx.translate(0, -h/2 - r - 8/finalScale);
+                ctx.lineWidth = 3 / finalScale; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                ctx.strokeText(`直径 ${d} cm`, 0, 0);
+                ctx.fillText(`直径 ${d} cm`, 0, 0);
+                ctx.restore();
+
+                ctx.restore();
+            }
+
+            // --- 2D 操作 ---
+            function updateZoomText() { document.getElementById('zoom-level').textContent = Math.round(zoom2D * 100) + '%'; }
+            function reset2DView() { zoom2D = 1.0; panX = 0; panY = 0; updateZoomText(); draw2D(); }
+
+            document.getElementById('btn-zoom-in').addEventListener('click', () => { zoom2D = Math.min(zoom2D + 0.2, 3.0); updateZoomText(); draw2D(); });
+            document.getElementById('btn-zoom-out').addEventListener('click', () => { zoom2D = Math.max(zoom2D - 0.2, 0.2); updateZoomText(); draw2D(); });
+
+            canvas.addEventListener('mousedown', e => {
+                isDragging2D = true; dragStartX = e.clientX - panX; dragStartY = e.clientY - panY;
+                canvas.style.cursor = 'grabbing';
+            });
+            window.addEventListener('mousemove', e => {
+                if (!isDragging2D) return;
+                panX = e.clientX - dragStartX; panY = e.clientY - dragStartY; draw2D();
+            });
+            window.addEventListener('mouseup', () => { isDragging2D = false; canvas.style.cursor = 'pointer'; });
+            canvas.addEventListener('wheel', e => {
+                if(screenWorkspace.classList.contains('hidden')) return;
+                e.preventDefault(); zoom2D = Math.max(0.2, Math.min(zoom2D + (e.deltaY > 0 ? -0.1 : 0.1), 3.0));
+                updateZoomText(); draw2D();
+            }, { passive: false });
+
+            window.addEventListener('resize', () => {
+                if(!screenWorkspace.classList.contains('hidden')) draw2D();
+            });
+            
+            document.getElementById('btn-print').addEventListener('click', () => { reset2DView(); window.print(); });
+
+        });
+    </script>
+</body>
+</html>
